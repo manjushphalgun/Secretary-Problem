@@ -1,0 +1,143 @@
+---
+title: "The Secretary Problem: Full Information Case"
+author: "Venkatanaga Venuthurumilli"
+output:
+  pdf_document: default
+  html_document: default
+---
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(
+  echo    = TRUE,     
+  warning = FALSE,    
+  message = FALSE     
+)
+```
+
+```{r}
+# - Full Information Case --------------------------------------------------------
+# Candidates have absolute scores drawn from a known distribution.
+# We observe each score as a percentile P ~ Uniform[0,1].
+# The optimal policy: hire candidate j if P_j > c_m, where m = candidates remaining
+# c_m is the threshold that equalizes the value of hiring vs passing.
+
+# - Discrete threshold solver ---------------------------------------------------
+# Solves the discrete optimality condition for each m:
+#     sum_{j=1}^{m} (c_m^{-j} - 1) / j = 1
+# c[1] = 0 is the base case (m=0, no candidates remain - no choice possible)
+# c[m+1] stores the threshold when m candidates remain
+library(ggplot2)
+simulation<-function(N) {
+  c<-numeric(N)
+  c[1]<-0
+  if (N>1){
+    for (m in 1:(N-1)) {
+      f<- function(x) {
+        sum<-0
+        for (j in 1:m) {
+          sum<-sum + (x^(-j) - 1) / j
+        }
+        return(sum - 1)
+      }
+      threshold<-uniroot(f,lower = 0.50,upper = 0.99999)$root
+      c[m+1]<-threshold
+    }
+  }
+  return(data.frame(
+    k=1:N,
+    thresholds=c
+  ))
+}
+```
+
+
+```{r}
+p<-simulation(100)
+```
+
+
+```{r}
+# - Monte Carlo win probability under optimal threshold policy -----------------
+# For each of m replicates:
+#   1. Draw N scores from N(0,1) and convert to percentiles via pnorm
+#   2. Walk through candidates; hire the first whose percentile exceeds c_m
+#   3. Record whether the hired candidate was the global best
+sample_simulation<-function(N,m) {
+  match_counter<-numeric(m)
+  call<-simulation(N)$thresholds
+  for (i in 1:m) {
+    sample<-rnorm(N)
+    cdf<-pnorm(sample)
+    cdf_max<-max(cdf)
+    hired<-cdf[N]
+    for (j in 1:N) {
+      if (cdf[j]>call[N-j+1]) {
+        hired<-cdf[j]
+        break
+      }
+    }
+    if (hired==cdf_max) {
+      match_counter[i]<-1
+    } 
+  }
+  proportion<-mean(match_counter)
+  return(proportion)
+}
+```
+
+
+```{r}
+ #- Continuous approximation: solve for lambda -----------------------------------
+# As m -> inf, the discrete threshold condition converges to the integral equation:
+#     integral from 0 to 1 of (e^{lambda*x} - 1) / x dx = 1
+# lambda is the expected number of candidates above the threshold
+# uniroot finds the lambda satisfying this equation numerically
+
+lambda<-uniroot(function(L){ integrate(function(x) {(exp(L * x) - 1) /x},lower = 0,upper = 1)$value -1},lower = 0.1,upper = 1.5)$root
+```
+
+```{r}
+m<-function(m) {
+  result<- exp(-lambda/m)
+  return(result)
+}
+```
+
+
+```{r}
+sft<-ggplot() +geom_line(data = p,aes(x=k,y=thresholds,,color="Discrete  c[m]"),linewidth=1.2) +geom_function(fun=m,aes(color="Continuous  e^{-lambda/m}"),linewidth=1.2) +geom_vline(xintercept = 1,linetype="dotted",color="gray30")+geom_hline(yintercept = exp(-lambda),linetype="dotted",color="gray30")+annotate("point",x=1,y=exp(-lambda))+annotate("text",x=1,y=exp(-lambda),label=paste0("e^-lambda ==",0.447),parse=TRUE,hjust=-0.2,vjust=-0.5,size=3.8) +scale_color_manual(
+values = c("Discrete  c[m]" = "darkblue","Continuous  e^{-lambda/m}" = "darkred"),
+labels = c("Discrete  c[m]"= expression(paste("Discrete  ", c[m])),
+"Continuous  e^{-lambda/m}" = expression(paste("Continuous  ", e^{-lambda/m}))))+ scale_x_continuous(breaks = seq(0, max(p$k), by = 10)) +coord_cartesian(ylim = c(0, 1)) +labs(title    = "Full Information Case: Optimal Hiring Threshold",
+subtitle = expression(paste("Discrete  ", c[m], "  vs continuous approximation  ",e^{-lambda/m}, "  where  ", lambda, " \u2248 0.804")),x= "m",y= expression(c[m]),color = NULL
+) +theme_classic(base_size = 12) +theme(legend.position   = c(0.80, 0.80),legend.background = element_rect(fill = "white", color = NA),legend.key.width  = unit(1.2, "cm"),legend.text= element_text(family = "mono", size = 10),plot.title= element_text(face = "bold", size = 13, family = "mono",hjust = 0.5),plot.subtitle= element_text(color = "gray40", size = 9,  family = "mono",hjust = 0.5)
+  )
+```
+
+
+```{r}
+m_seq  <- c(10, 50, 100, 500, 1000, 2000, 5000, 10000,20000)
+N_fixed <- 10
+set.seed(124)
+conv_df <- data.frame(
+  m_iter   = m_seq,
+  win_prob = sapply(m_seq, function(iter) sample_simulation(N_fixed, iter))
+)
+sfc<-ggplot(conv_df, aes(x = m_iter, y = win_prob)) +
+  geom_line(color = "darkblue", linewidth = 1.2) +
+  geom_point(color = "darkblue", size = 2.5) +
+  geom_hline(yintercept = 0.580, linetype = "dotted",
+  color = "darkred", linewidth = 0.8) +
+  annotate("text", x = 5000, y = 0.580,label = "True P* ~ 0.580", color = "darkred",vjust = -1, size = 3.8, family = "mono") +
+  scale_x_log10(breaks = m_seq, labels = scales::comma) +
+  coord_cartesian(ylim = c(0.5, 0.75)) +
+  labs(title= "Full Information Case: Convergence via Repeated Simulation",
+subtitle = paste0("N = ", N_fixed, " candidates  |  simulation repeated m times  |  P(win) -> P* as m -> inf"),x = "m iterations",y = "P")+theme_classic(base_size = 12)+theme(plot.title    = element_text(face = "bold", size = 13, family = "mono",hjust = 0.5),plot.subtitle = element_text(color = "gray40", size = 9,  family = "mono",hjust = 0.5),axis.text.x = element_text(angle = 45, hjust = 1))
+```
+
+
+
+```{r}
+ggsave("FI_T.png", plot = sft, width = 10, height = 5, dpi = 300)
+ggsave("FI_C.png",plot = sfc, width = 10, height = 5, dpi = 300)
+```
+

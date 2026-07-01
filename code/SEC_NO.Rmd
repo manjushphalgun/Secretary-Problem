@@ -1,0 +1,137 @@
+---
+output:
+  pdf_document:
+    latex_engine: xelatex
+  author: "Venkatanaga Venuthurumilli"
+  title: "The Secretary Problem: No Information Case"
+  html_document: default
+---
+```{r}
+suppressWarnings({library(pacman)
+pacman::p_load(tidyverse, janitor, ggforce, rio, here, stringr, patchwork)})
+```
+
+```{r}
+# -No Information Case: Discrete Simulation ------------------------------------
+# For each possible cutoff k (candidates to skip), simulate m times and record:
+#   - proportion of times we selected the best candidate
+#   - expected value of the hired candidate
+#   - expected value when we did NOT select the best (counterfactual)
+
+simulation<-function(n,m) {
+  proportion<-numeric(n)
+  expected_value<-numeric(n)
+  counter_factual<-numeric(n)
+  for (i in 1:n) {
+    match_counter<-numeric(m)
+    full_expected<-numeric(m)
+    counter_fact_exp<-numeric(m)
+    for (j in 1:m){
+      sample<-sample(1:n,size = n,replace = FALSE)
+      m_max<-max(sample)
+      k_max<-max(sample[1:i])
+      
+      next_best<-sample[n]
+      
+      if (i<n) {
+      for (k in (i+1):n) {
+        if (sample[k]>k_max) {
+          next_best<-sample[k]
+          break
+        } 
+      }
+    }
+      full_expected[j]<-next_best
+      if (next_best==m_max) {
+        match_counter[j]<-1
+        counter_fact_exp[j]<-NA
+      } else {
+        counter_fact_exp[j]<-next_best
+      }
+    }
+  proportion[i]<-mean(match_counter)
+  expected_value[i]<-mean(full_expected)
+  counter_factual[i]<-mean(counter_fact_exp, na.rm = TRUE)
+  }
+  return(data.frame(
+    k = 1:n,
+    proportion = proportion,
+    expected_value = expected_value,
+    counter_factual = counter_factual
+  ))
+}
+```
+
+```{r}
+result<-simulation(100,10000)
+```
+
+
+```{r}
+max_prop<-result$k[which.max(result$proportion)]
+max_candidates<-max(result$proportion) 
+result$smoothed_prop<-predict(loess(proportion ~k,data = result))
+result$zero_order_deri<-c(NA,diff(result$smoothed_prop) / diff(result$k))
+# derivative is on a much smaller scale (~0.01) than proportion (~0.37)
+# rescale derivative to proportion's range so both are visible on the same axis
+scale_factor <- max(result$proportion) / max(abs(result$zero_order_deri), na.rm = TRUE)
+result$deriv_scaled <- result$zero_order_deri * scale_factor
+```
+
+
+```{r}
+p1<-ggplot() + geom_smooth(data=result,formula=y~x,mapping = aes(x=k/100,y=proportion,color="f(x)  Simulated P(win)"),method = "loess") +geom_hline(yintercept = 0,color="grey30",linetype="dotted") +theme_classic()+ scale_x_continuous(breaks = seq(0, 1, 0.1)) +
+  coord_cartesian(xlim=c(0.01,1),ylim = c(-0.5, 0.5))+geom_line(data = result,mapping = aes(x = k/100,y=deriv_scaled,color="f'(x) Simulated derivative"),linewidth=1.2,na.rm = TRUE)+geom_vline(xintercept = 1/exp(1), linetype = "dotted", color = "grey30") +geom_point(aes(x = 1/exp(1), y = 1/exp(1)), size = 3, color = "black")+geom_text(aes(x = 1/exp(1), y = 1/exp(1)), label = "(1/e, 1/e)",nudge_x = 0.07, nudge_y = 0.03)+scale_color_manual(values = c("f(x)  Simulated P(win)"= "darkblue","f'(x) Simulated derivative"   = "darkred")) +labs(title    = "Empirical",subtitle = "Loess-smoothed simulation  |  n = 100, m = 10 000",x= "x = k/n",y= "Value",color    = NULL) +
+  theme(legend.position   = c(0.75, 0.85)) 
+```
+
+
+```{r}
+p2<-
+ggplot() +
+  geom_function(fun = function(x) -x * log(x),aes(color = "f(x)  -x ln x"),
+  linewidth = 1.2,xlim=c(0.01,1)) + geom_function(fun = function(x) -log(x) - 1, aes(color = "f'(x) -ln x - 1"), linewidth = 1.2,xlim=c(0.01,1)) +
+  geom_vline(xintercept = 1/exp(1), linetype = "dotted", color = "gray40") +
+  geom_hline(yintercept = 0, linetype = "dotted", color = "gray40") +
+  annotate("point", x = 1/exp(1), y = 1/exp(1), size = 3, color = "black") +
+  annotate("text",  x = 1/exp(1), y = 1/exp(1),label = paste0("(1/e, 1/e)"),
+           hjust = -0.15, vjust = -0.5, size = 3.8) +
+  scale_x_continuous(breaks = seq(0, 1, 0.1)) +
+  coord_cartesian(xlim=c(0.01,1),ylim = c(-0.5, 0.5)) +
+  scale_color_manual(values = c("f(x)  -x ln x"= "darkblue","f'(x) -ln x - 1"  = "darkred")) +labs(title    = "Theoretical",
+       subtitle = "Continuous approximation as n \u2192 \u221e",,x= "x = k/n",y= "Value",
+    color = NULL) +theme_classic() +
+  theme(legend.position   = c(0.75, 0.85)) 
+```
+
+
+```{r}
+sn<-p1 + p2 +
+  plot_annotation(
+    title   = "The Secretary Problem — No Information Case",
+    subtitle = "Both plots share the same axes  |  Blue = objective f(x),  Red = derivative f'(x),  Dotted lines = x = 1/e and y = 0",
+    caption  = "The zero crossing of f'(x) coincides with the peak of f(x) at x = 1/e \u2248 0.368",
+    theme    = theme(
+      plot.title    = element_text(face = "bold", size = 15, hjust = 0.5,'mono'),
+      plot.subtitle = element_text(color = "gray40", size = 10, hjust = 0.5,'mono'),
+      plot.caption  = element_text(color = "gray40", size = 9,  hjust = 0.5,'mono')
+    )
+  )
+```
+
+```{r}
+peak_k<-result$k[which.max(result$expected_value)]
+peak_ev<-max(result$expected_value)
+```
+
+
+```{r}
+sne<-ggplot(data = result,mapping = aes(x=k,y=expected_value)) +geom_line(linewidth=1.2,color="darkred")+geom_hline(yintercept = peak_ev,linetype="dotted") +geom_vline(xintercept = peak_k,linetype="dotted")+theme_classic() +annotate("point",x=peak_k,y=peak_ev,size=3,color="black") +annotate("text",x=peak_k,y=peak_ev,label=paste0("(",peak_k ," , ",peak_ev,")"),hjust=-0.2,vjust=-0.4) + labs(title    = "The Secretary Problem — No Information Case\nEmpirical",subtitle = "Expected Value simulation  |  n = 100, m = 10 000",x= "N",y= "Expected Value",color= NULL,caption = "E[k] peaks at 0.9\u00B7N at k= \u221AN - 1")+theme(plot.title = element_text(face = "bold", size = 15, hjust = 0.5,'mono'),
+      plot.subtitle = element_text(color = "gray40", size = 10, hjust = 0.5,'mono'),plot.caption =element_text(color = "gray40", size = 9,  hjust = 0.5,'mono') )
+```
+
+```{r}
+ggsave("NI_TE.png", plot = sn, width = 10, height = 5, dpi = 300)
+ggsave("NI_EX.png",plot = sne, width = 10, height = 5, dpi = 300)
+```
+
